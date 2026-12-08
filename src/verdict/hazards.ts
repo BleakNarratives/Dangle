@@ -11,7 +11,7 @@ import type { Hazard } from './types.ts'
 */
 
 const SECRET_FILES = [
-  /(^|\/)\.env(\.[a-z0-9]+)?$/i,
+  /(^|\/)\.env(\.(?!(example|sample|template|dist|defaults?)$)[a-z0-9]+)?$/i,
   /(^|\/)\.npmrc$/i,
   /(^|\/)\.netrc$/i,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)$/i,
