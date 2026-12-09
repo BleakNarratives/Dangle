@@ -28,6 +28,16 @@ export function read(evidence: Evidence, now = Date.now()): Reading {
       ? 'caution'
       : 'clear'
 
+  /*
+    Coverage says how much of the card was looked at; agreement says whether it
+    pointed one way. Counting filled slots alone let eight signals that cancel
+    each other out read as a confident verdict, so both terms are in the number.
+  */
+  const total = signals.reduce((sum, signal) => sum + Math.abs(signal.weight), 0)
+  const agreement = total === 0 ? 0 : Math.abs(score) / total
+  const coverage = Math.min(1, signals.length / SIGNAL_SLOTS)
+  const confidence = Number((coverage * (0.4 + 0.6 * agreement)).toFixed(3))
+
   const against = strongest(signals, 'against')
   const stand = strongest(signals, 'for')
   const name = evidence.target.name
@@ -42,7 +52,7 @@ export function read(evidence: Evidence, now = Date.now()): Reading {
     orientation,
     verdict,
     score,
-    confidence: Number((signals.length / SIGNAL_SLOTS).toFixed(3)),
+    confidence,
     signals,
     risk,
     headline: `${verdict} ${name}, on ${reasons.join('; ')}.`,

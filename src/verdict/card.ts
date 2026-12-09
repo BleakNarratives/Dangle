@@ -22,11 +22,16 @@ const H = 980
 const CX = W / 2
 
 const STAGE_FLOOR = 168
-const BAR_Y = 205
+/* Below the stamp row: at 205 the limb struck through the score line. */
+const BAR_Y = 228
 const VERDICT_Y = 600
 const WEEK_BASE = 656
 const LEDGER_TOP = 700
 const LEDGER_ROW = 17
+const FOOTER_RULE = 922
+/* Rows may lean and sag, but they cannot land on the footer or on each other. */
+const LEDGER_MIN_GAP = 13
+const LEDGER_FLOOR = FOOTER_RULE - 6
 
 function esc(value: string): string {
   return value
@@ -183,11 +188,19 @@ function ledgerMarkup(reading: Reading, seed: string, chaos: number): string {
     <text class="mono" x="${W - 44}" y="${LEDGER_TOP}" font-size="9" text-anchor="end" fill="${PENCIL}">${reading.signals.length} SIGNALS READ</text>
   `
 
+  let previous = Number.NEGATIVE_INFINITY
   const body = rows.map((signal, index) => {
     const sag = wobble(`${seed}:row:${index}`, chaos * 11)
     const shove = wobble(`${seed}:shove:${index}`, chaos * 14)
     const skew = wobble(`${seed}:skew:${index}`, chaos * 4)
-    const y = LEDGER_TOP + 24 + index * LEDGER_ROW + sag
+    /*
+      The sag is wear; the pile-up was a bug. At full chaos a row could cross the
+      one above it and the last rows landed on the footer rule, so a row keeps its
+      lean but is pushed clear of its neighbour and stopped above the footer.
+    */
+    const leaned = LEDGER_TOP + 24 + index * LEDGER_ROW + sag
+    const y = Math.min(Math.max(leaned, previous + LEDGER_MIN_GAP), LEDGER_FLOOR)
+    previous = y
     const x0 = 44 + shove
     const x1 = 82 + shove * 0.6 + chaos * 4
     const x2 = 186 + shove * 0.3 + chaos * 10
@@ -196,27 +209,86 @@ function ledgerMarkup(reading: Reading, seed: string, chaos: number): string {
     return `
       <text class="mono" x="${x0.toFixed(1)}" y="${y.toFixed(1)}" font-size="11" fill="${tone}" ${turn}>${esc(signed(signal.weight))}</text>
       <text class="mono" x="${x1.toFixed(1)}" y="${y.toFixed(1)}" font-size="11" fill="${GRAPHITE}" ${turn}>${esc(truncate(signal.label, 12))}</text>
-      <text class="mono" x="${x2.toFixed(1)}" y="${y.toFixed(1)}" font-size="11" fill="${INK}" ${turn}>${esc(truncate(signal.measured, 47))}</text>
+      <text class="mono" x="${x2.toFixed(1)}" y="${y.toFixed(1)}" font-size="11" fill="${INK}">${esc(truncate(signal.measured, 47))}</text>
     `
   })
 
   return head + body.join('')
 }
 
-/* Scratches. Nothing here carries a number; it is the card falling apart. */
+/*
+  Damage, not dust. These used to be short hairlines dropped at random inside
+  the frame, which read as something on the lens rather than something on the
+  card. What says a card has been handled is the shape of the wear:
+
+    - creases that run edge to edge, so they are a fold in the card and not a
+      mark on top of it, each with a pale ridge beside it where paper catches
+      light along the fold;
+    - chips missing from the border, because that is where a card actually
+      wears, and they break the frame line instead of floating near it;
+    - scuffs, a cluster of short parallel strokes in one direction, the way an
+      abrasion looks rather than one lonely scratch.
+
+  Nothing here carries a number; it is the card falling apart. Every mark stays
+  inside the frame rect so it cannot read as a stray line off the card.
+*/
 function chaosMarkup(seed: string, chaos: number): string {
   if (chaos < 0.1) return ''
+  const left = 16
+  const right = W - 16
+  const top = 16
+  const bottom = H - 16
   const marks: string[] = []
-  const scars = Math.round(chaos * 10)
-  for (let i = 0; i < scars; i++) {
-    const x = 40 + (hash(`${seed}:scar-x:${i}`) % (W - 80))
-    const y = 110 + (hash(`${seed}:scar-y:${i}`) % (H - 180))
-    const length = 24 + (hash(`${seed}:scar-l:${i}`) % Math.round(40 + chaos * 160))
-    const angle = wobble(`${seed}:scar-a:${i}`, 45) * Math.PI / 180
-    const weight = (0.5 + chaos * 1.5).toFixed(1)
-    const ink = (0.12 + chaos * 0.45).toFixed(2)
-    marks.push(`<path d="M${x.toFixed(0)} ${y.toFixed(0)} L${(x + Math.cos(angle) * length).toFixed(0)} ${(y + Math.sin(angle) * length).toFixed(0)}" stroke-width="${weight}" stroke-opacity="${ink}" />`)
+
+  const creases = chaos > 0.72 ? 3 : chaos > 0.45 ? 2 : 1
+  for (let i = 0; i < creases; i++) {
+    const fromLeft = i % 2 === 0
+    const y0 = top + 90 + (hash(`${seed}:crease-y:${i}`) % (H - 220))
+    const drift = wobble(`${seed}:crease-a:${i}`, 60 + chaos * 90)
+    const bend = wobble(`${seed}:crease-b:${i}`, 8 + chaos * 10)
+    const d = `M${fromLeft ? left : right} ${y0.toFixed(0)} Q${CX} ${(y0 + drift / 2 + bend).toFixed(0)} ${fromLeft ? right : left} ${(y0 + drift).toFixed(0)}`
+    marks.push(`<path d="${d}" stroke-opacity="${(0.10 + chaos * 0.22).toFixed(2)}" stroke-width="1.2" />`)
+    marks.push(
+      `<path d="${d}" transform="translate(1.7 -1.3)" stroke="${PAPER}" stroke-opacity="${(0.45 + chaos * 0.4).toFixed(2)}" stroke-width="1.2" />`,
+    )
   }
+
+  const chips = Math.round(chaos * 6)
+  for (let i = 0; i < chips; i++) {
+    const edge = hash(`${seed}:chip-e:${i}`) % 4
+    const size = 5 + (hash(`${seed}:chip-s:${i}`) % Math.round(5 + chaos * 10))
+    const along =
+      edge === 0 || edge === 2
+        ? left + 30 + (hash(`${seed}:chip-a:${i}`) % (W - 100))
+        : top + 30 + (hash(`${seed}:chip-a:${i}`) % (H - 100))
+    const notch =
+      edge === 0
+        ? `M${along} ${top - 2} L${along + size} ${top - 2} L${along + size / 2} ${top + size * 0.9} Z`
+        : edge === 2
+          ? `M${along} ${bottom + 2} L${along + size} ${bottom + 2} L${along + size / 2} ${bottom - size * 0.9} Z`
+          : edge === 1
+            ? `M${right + 2} ${along} L${right + 2} ${along + size} L${right - size * 0.9} ${along + size / 2} Z`
+            : `M${left - 2} ${along} L${left - 2} ${along + size} L${left + size * 0.9} ${along + size / 2} Z`
+    marks.push(`<path d="${notch}" fill="${PAPER}" stroke="none" />`)
+    marks.push(`<path d="${notch}" fill="none" stroke-opacity="${(0.35 + chaos * 0.35).toFixed(2)}" stroke-width="1" />`)
+  }
+
+  const clusters = Math.round(chaos * 4)
+  for (let c = 0; c < clusters; c++) {
+    const cx = left + 50 + (hash(`${seed}:scuff-x:${c}`) % (W - 140))
+    const cy = top + 110 + (hash(`${seed}:scuff-y:${c}`) % (H - 240))
+    const angle = (wobble(`${seed}:scuff-a:${c}`, 32) * Math.PI) / 180
+    const strokes = 3 + (hash(`${seed}:scuff-n:${c}`) % 4)
+    for (let s = 0; s < strokes; s++) {
+      const ox = wobble(`${seed}:scuff-ox:${c}:${s}`, 13)
+      const oy = wobble(`${seed}:scuff-oy:${c}:${s}`, 7)
+      const length = 8 + (hash(`${seed}:scuff-l:${c}:${s}`) % 12)
+      marks.push(
+        `<path d="M${(cx + ox).toFixed(0)} ${(cy + oy).toFixed(0)} l${(Math.cos(angle) * length).toFixed(1)} ${(Math.sin(angle) * length).toFixed(1)}" stroke-opacity="${(0.16 + chaos * 0.3).toFixed(2)}" stroke-width="0.9" />`,
+      )
+    }
+  }
+
   return `<g class="chaos" filter="url(#rough)" fill="none" stroke="${INK}" stroke-linecap="round">${marks.join('')}</g>`
 }
 
@@ -295,7 +367,7 @@ export function renderCard(evidence: Evidence, reading: Reading): string {
   ${ledgerMarkup(reading, seed, chaos)}
   ${chaosMarkup(seed, chaos)}
 
-  <line x1="44" y1="922" x2="${W - 44}" y2="922" stroke="${INK}" stroke-width="1" stroke-opacity="0.35" />
+  <line x1="44" y1="${FOOTER_RULE}" x2="${W - 44}" y2="${FOOTER_RULE}" stroke="${INK}" stroke-width="1" stroke-opacity="0.35" />
   <text class="mono" x="44" y="936" font-size="9" fill="${GRAPHITE}">${esc(truncate(evidence.target.resolvedPath, 78))}</text>
   <text class="mono" x="${W - 44}" y="936" font-size="9" text-anchor="end" fill="${PENCIL}">${esc(reading.measuredAt.slice(0, 19))}Z</text>
   <text class="mono" x="44" y="952" font-size="9" fill="${PENCIL}">${esc(evidence.env.platform)}/${esc(evidence.env.arch)} - ${esc(evidence.env.runtime)}</text>

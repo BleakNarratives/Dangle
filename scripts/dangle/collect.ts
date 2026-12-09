@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, join, relative, resolve } from 'node:path'
-import { probeHazards } from '../../src/verdict/hazards.ts'
+import { manifestPaths, probeHazards, type Manifest } from '../../src/verdict/hazards.ts'
 import type { Evidence, FileEvidence, GitEvidence } from '../../src/verdict/types.ts'
 
 /*
@@ -275,12 +275,19 @@ function collectFiles(root: string, walked: { files: Walked[]; skipped: number }
   }
 }
 
-function readManifest(root: string): string | null {
-  try {
-    return readFileSync(join(root, 'package.json'), 'utf8')
-  } catch {
-    return null
-  }
+const MAX_MANIFEST_BYTES = 256_000
+
+/** Root manifest plus the workspace ones beside it; a monorepo keeps its hooks in those. */
+function readManifests(root: string, paths: string[]): Manifest[] {
+  return manifestPaths(paths).map((path): Manifest => {
+    try {
+      const abs = join(root, path)
+      if (statSync(abs).size > MAX_MANIFEST_BYTES) return { path, text: null }
+      return { path, text: readFileSync(abs, 'utf8') }
+    } catch {
+      return { path, text: null }
+    }
+  })
 }
 
 export function collect(target: string, now = Date.now()): Evidence {
@@ -305,6 +312,6 @@ export function collect(target: string, now = Date.now()): Evidence {
     source: 'filesystem',
     git: collectGit(resolvedPath, now),
     files: collectFiles(resolvedPath, walked),
-    hazards: probeHazards(walked.paths, readManifest(resolvedPath)),
+    hazards: probeHazards(walked.paths, readManifests(resolvedPath, walked.paths)),
   }
 }

@@ -1,4 +1,4 @@
-import { probeHazards } from './hazards.ts'
+import { manifestPaths, probeHazards } from './hazards.ts'
 import type { Evidence, GitEvidence } from './types.ts'
 
 /*
@@ -78,10 +78,11 @@ function decodeBase64(value: string): string {
   return new TextDecoder().decode(bytes)
 }
 
-/** The manifest is the only file whose contents the hazard probe needs. */
-async function manifest(base: string, token?: string): Promise<string | null> {
+/** Manifest contents are the only blobs the hazard probe needs. */
+async function manifestAt(base: string, path: string, token?: string): Promise<string | null> {
   try {
-    const body = await call<{ content?: string; encoding?: string }>(`${base}/contents/package.json`, token)
+    const encoded = path.split('/').map(encodeURIComponent).join('/')
+    const body = await call<{ content?: string; encoding?: string }>(`${base}/contents/${encoded}`, token)
     if (!body.body.content || body.body.encoding !== 'base64') return null
     return decodeBase64(body.body.content)
   } catch {
@@ -90,22 +91,17 @@ async function manifest(base: string, token?: string): Promise<string | null> {
 }
 
 /*
-  A manifest the forge will not hand over is an unknown, not a clean bill: some
-  repositories (esbuild's root manifest, for one) answer 404 to the contents API
-  even though the file is in the tree. Saying so is the honest reading.
+  Root manifest plus the workspace ones, fetched together and in one bounded
+  batch. A manifest the forge will not hand over stays in the list as null, so
+  the probe reports it as unread instead of quietly reading clean.
 */
 async function hazardsFor(paths: string[], base: string, token?: string) {
-  const text = await manifest(base, token)
-  const hazards = probeHazards(paths, text)
-  if (text === null && paths.includes('package.json')) {
-    hazards.push({
-      id: 'unread-manifest',
-      label: 'the manifest could not be read',
-      severity: 'low',
-      measured: 'package.json is in the tree but the forge would not return it',
-    })
-  }
-  return hazards
+  const wanted = manifestPaths(paths, 8)
+  const texts = await Promise.all(wanted.map((path) => manifestAt(base, path, token)))
+  return probeHazards(
+    paths,
+    wanted.map((path, index) => ({ path, text: texts[index] ?? null })),
+  )
 }
 
 /** Some stats endpoints answer 202 while the forge computes them. Absence is not zero. */
